@@ -18,6 +18,7 @@ Usage:
   ccs switch <name>       make <name> the active account
   ccs <name>              same as switch
   ccs rm <name>           forget <name> (the account stays logged in)
+  ccs rename <old> <new>  rename an account
   ccs run <name> [args]   start claude as <name>, leaving the active account alone
   ccs current             print the name of the active account
   ccs completions zsh     print the zsh completion script
@@ -52,6 +53,7 @@ _ccs() {
     'add:log in and save an account'
     'switch:make an account active'
     'rm:forget an account'
+    'rename:rename an account'
     'list:list accounts'
     'current:print the active account'
     'run:start claude as an account'
@@ -62,7 +64,7 @@ _ccs() {
     _describe -t commands command commands
   elif (( CURRENT == 3 )); then
     case $words[2] in
-      switch|rm|run) _ccs_accounts ;;
+      switch|rm|run|rename) _ccs_accounts ;;
       completions) compadd zsh ;;
     esac
   fi
@@ -105,6 +107,7 @@ fn main() -> ExitCode {
         ["add", name, ..] => add(&ctx, name, &args[2..]),
         ["switch", name] => switch(&ctx, name),
         ["rm", name] => remove(&ctx, name),
+        ["rename", old, new] => rename(&ctx, old, new),
         ["current"] => current(&ctx),
         ["run", name, ..] => run(&ctx, name, &args[2..]),
         ["completions", "zsh"] => Ok(ZSH_COMPLETION.trim_end().to_string()),
@@ -134,24 +137,26 @@ fn ccs_home() -> PathBuf {
     }
 }
 
+// Command words, which an account cannot be named.
+const COMMANDS: &[&str] = &[
+    "add",
+    "switch",
+    "rm",
+    "rename",
+    "list",
+    "ls",
+    "help",
+    "completions",
+    "current",
+    "run",
+];
+
 fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok
-        && ![
-            "add",
-            "switch",
-            "rm",
-            "list",
-            "ls",
-            "help",
-            "completions",
-            "current",
-        ]
-        .contains(&name)
-    {
+    if ok && !COMMANDS.contains(&name) {
         Ok(())
     } else {
         Err(format!(
@@ -466,6 +471,31 @@ fn switch(ctx: &Ctx, name: &str) -> Result<String, String> {
         "switched to {name} ({})\nrestart running Claude Code sessions to use it",
         claude::email(&account)
     ))
+}
+
+/// The Keychain item is named after the profile path, so it moves with the
+/// directory. The new item is written first and the old one deleted last, so a
+/// failure in between leaves the old name working.
+fn rename(ctx: &Ctx, old: &str, new: &str) -> Result<String, String> {
+    let from = find(ctx, old)?;
+    check_name(new)?;
+    let dir = ctx.ccs_home.join(new);
+    if std::fs::symlink_metadata(&dir).is_ok() {
+        return Err(format!("{new:?} already exists"));
+    }
+    let to = Profile::config_dir(&dir);
+    let credential = ctx.patient.read(&from.service)?;
+    if let Some(c) = &credential {
+        ctx.store.write(&to.service, c)?;
+    }
+    if let Err(e) = std::fs::rename(&from.home, &dir) {
+        if credential.is_some() {
+            let _ = ctx.store.delete(&to.service);
+        }
+        return Err(format!("rename {}: {e}", from.home.display()));
+    }
+    ctx.patient.delete(&from.service)?;
+    Ok(format!("renamed {old} to {new}"))
 }
 
 fn remove(ctx: &Ctx, name: &str) -> Result<String, String> {

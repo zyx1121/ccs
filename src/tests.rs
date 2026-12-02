@@ -426,3 +426,40 @@ fn run_of_the_active_account_uses_the_default_profile() {
     assert_eq!(env_of(&cmd, "CLAUDE_CONFIG_DIR"), Some(None));
     assert!(std::fs::symlink_metadata(f.dir.join("ccs/a/projects")).is_err());
 }
+
+#[test]
+fn rename_moves_the_token_with_the_profile() {
+    let f = Fixture::new();
+    let old = f.profile_item("b");
+    rename(&f.ctx(), "b", "c").unwrap();
+    assert_eq!(f.profile_item("c"), old);
+    assert!(!f.dir.join("ccs/b").exists());
+    let b = Profile::config_dir(&f.dir.join("ccs/b")).service;
+    assert!(f.store.read(&b).unwrap().is_none());
+    switch(&f.ctx(), "c").unwrap();
+    assert_eq!(f.config()["oauthAccount"]["emailAddress"], "b@x");
+}
+
+#[test]
+fn rename_refuses_a_taken_or_bad_name() {
+    let f = Fixture::new();
+    assert!(
+        rename(&f.ctx(), "b", "a")
+            .unwrap_err()
+            .contains("already exists")
+    );
+    assert!(rename(&f.ctx(), "b", "run").is_err());
+    assert!(rename(&f.ctx(), "nope", "c").is_err());
+    assert!(f.dir.join("ccs/b").exists());
+}
+
+#[test]
+fn rename_with_a_failed_write_keeps_the_old_name() {
+    let f = Fixture::new();
+    let c = Profile::config_dir(&f.dir.join("ccs/c")).service;
+    f.store.fail(&c, &[false]);
+    assert!(rename(&f.ctx(), "b", "c").is_err());
+    assert!(f.dir.join("ccs/b").exists());
+    assert!(!f.dir.join("ccs/c").exists());
+    assert_eq!(f.profile_item("b")["claudeAiOauth"]["refreshToken"], "b-1");
+}

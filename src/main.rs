@@ -1,6 +1,7 @@
 mod claude;
 mod keychain;
 mod lock;
+mod usage;
 
 use claude::Profile;
 use keychain::{Keychain, Store};
@@ -21,6 +22,7 @@ Usage:
   ccs rename <old> <new>  rename an account
   ccs run <name> [args]   start claude as <name>, leaving the active account alone
   ccs current             print the name of the active account
+  ccs usage               show how much of each plan limit is used
   ccs completions zsh     print the zsh completion script
 
 Extra args after `add <name>` go to `claude auth login`, for example --email.";
@@ -56,6 +58,7 @@ _ccs() {
     'rename:rename an account'
     'list:list accounts'
     'current:print the active account'
+    'usage:show plan usage of each account'
     'run:start claude as an account'
     'completions:print a shell completion script'
   )
@@ -109,6 +112,7 @@ fn main() -> ExitCode {
         ["rm", name] => remove(&ctx, name),
         ["rename", old, new] => rename(&ctx, old, new),
         ["current"] => current(&ctx),
+        ["usage"] => usage_report(&ctx),
         ["run", name, ..] => run(&ctx, name, &args[2..]),
         ["completions", "zsh"] => Ok(ZSH_COMPLETION.trim_end().to_string()),
         [name] if !name.starts_with('-') => switch(&ctx, name),
@@ -149,6 +153,7 @@ const COMMANDS: &[&str] = &[
     "completions",
     "current",
     "run",
+    "usage",
 ];
 
 fn check_name(name: &str) -> Result<(), String> {
@@ -270,6 +275,67 @@ fn run(ctx: &Ctx, name: &str, args: &[String]) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     let err = run_command(ctx, name, args)?.exec();
     Err(format!("run claude: {err}"))
+}
+
+/// Whether the account is active, its name, and its access token.
+type LiveToken = (bool, String, Result<String, String>);
+
+/// The stored credential that holds each account's live token: the default
+/// item for the active account, the profile item for the others.
+fn live_tokens(ctx: &Ctx) -> Result<Vec<LiveToken>, String> {
+    let active = Profile::default_profile(&ctx.home).account();
+    let active_id = active.as_ref().and_then(claude::identity);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let mut out = Vec::new();
+    for (name, profile) in accounts(ctx) {
+        let is_active = active_id.is_some()
+            && profile.account().as_ref().and_then(claude::identity) == active_id;
+        let service = if is_active {
+            claude::DEFAULT_SERVICE
+        } else {
+            &profile.service
+        };
+        let token = match ctx.patient.read(service)? {
+            Some(c) => usage::access_token(&c, now).map_err(str::to_string),
+            None => Err("no token".into()),
+        };
+        out.push((is_active, name, token));
+    }
+    Ok(out)
+}
+
+/// Plan usage of every account, asked in parallel. It never refreshes a
+/// token: a refresh rotates it, and the session that holds it logs out.
+fn usage_report(ctx: &Ctx) -> Result<String, String> {
+    let rows = live_tokens(ctx)?;
+    if rows.is_empty() {
+        return Ok("no accounts yet, add one with `ccs add <name>`".into());
+    }
+    let width = rows.iter().map(|(_, n, _)| n.len()).max().unwrap_or(0);
+    let handles: Vec<_> = rows
+        .into_iter()
+        .map(|(active, name, token)| {
+            std::thread::spawn(move || {
+                let cells = match token.and_then(|t| usage::fetch(&t)) {
+                    Ok(u) => format!(
+                        "5h {:<24}  7d {}",
+                        usage::show(&u.five_hour),
+                        usage::show(&u.seven_day)
+                    ),
+                    Err(e) => e,
+                };
+                let mark = if active { '*' } else { ' ' };
+                format!("{mark} {name:width$}  {cells}")
+            })
+        })
+        .collect();
+    let lines: Vec<String> = handles
+        .into_iter()
+        .map(|h| h.join().unwrap_or_else(|_| "?".into()))
+        .collect();
+    Ok(lines.join("\n"))
 }
 
 /// Name of the saved account that is active, for a status line. Reads only

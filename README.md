@@ -51,6 +51,7 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | Logs in and saves the account as `<name>`. Extra args go to `claude auth login`, for example `--email`. |
 | `ccs <name>` or `ccs switch <name>` | Makes `<name>` the active account. |
 | `ccs rm <name>` | Forgets `<name>`. The account stays logged in where it is active. |
+| `ccs current` | Prints the name of the active account, for a status line. |
 | `ccs completions zsh` | Prints the zsh completion script. |
 
 Add the account you use now before your first switch. Otherwise ccs refuses, because a switch would log that account out.

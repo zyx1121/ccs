@@ -365,3 +365,15 @@ fn a_restored_repair_keeps_the_marker() {
     switch(&f.ctx(), "a").unwrap_err();
     assert!(f.dir.join("home/.claude/.ccs-switching").exists());
 }
+
+#[test]
+fn current_names_the_active_account() {
+    let f = Fixture::new();
+    assert_eq!(current(&f.ctx()).unwrap(), "a");
+    switch(&f.ctx(), "b").unwrap();
+    assert_eq!(current(&f.ctx()).unwrap(), "b");
+    f.set_config(json!({"oauthAccount": account("C", "org", "c@x")}));
+    assert!(current(&f.ctx()).unwrap_err().contains("c@x"));
+    f.set_config(json!({}));
+    assert!(current(&f.ctx()).is_err());
+}

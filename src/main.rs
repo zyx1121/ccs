@@ -402,6 +402,13 @@ fn usage_report(ctx: &Ctx) -> Result<String, String> {
     if rows.is_empty() {
         return Ok("no accounts yet, add one with `ccs add <name>`".into());
     }
+    // A locked Keychain fails every row the same way: say it once.
+    if rows
+        .iter()
+        .any(|(_, _, t)| t.as_ref().err().is_some_and(|e| e == keychain::LOCKED))
+    {
+        return Err(keychain::LOCKED.into());
+    }
     let width = rows.iter().map(|(_, n, _)| n.len()).max().unwrap_or(0);
     let handles: Vec<_> = rows
         .into_iter()

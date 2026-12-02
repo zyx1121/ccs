@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/zyx1121/ccs/compare/v0.3.0...v0.3.1) (2026-12-02)
+
+
+### Bug fixes
+
+* explain a locked Keychain instead of an empty error ([#16](https://github.com/zyx1121/ccs/issues/16)) ([bfbe348](https://github.com/zyx1121/ccs/commit/bfbe34860e3a7aae4cf2a8b78d78324f794db915))
+
 ## [0.3.0](https://github.com/zyx1121/ccs/compare/v0.2.0...v0.3.0) (2026-12-02)
 
 

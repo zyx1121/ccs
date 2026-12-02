@@ -53,6 +53,7 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | 登录并保存为 `<name>`。多余的参数交给 `claude auth login`，例如 `--email`。 |
 | `ccs <name>` 或 `ccs switch <name>` | 把 `<name>` 设为当前账号。 |
 | `ccs rm <name>` | 删除 `<name>`。正在用的账号仍保持登录。 |
+| `ccs rename <old> <new>` | 给账号改名，token 一起搬过去。 |
 | `ccs run <name> [args]` | 用 `<name>` 启动 `claude`，不动当前账号。多余的参数交给 `claude`。 |
 | `ccs current` | 打印当前账号的名字，可放进 status line。 |
 | `ccs completions zsh` | 打印 zsh 补全脚本。 |

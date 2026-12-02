@@ -2,7 +2,7 @@
 
 ## Layout
 
-- `src/main.rs`: commands (`list`, `add`, `switch`, `rm`, `completions`).
+- `src/main.rs`: commands (`list`, `add`, `switch`, `rm`, `current`, `completions`).
 - `src/claude.rs`: where Claude Code keeps an account (Keychain service name, `.claude.json`).
 - `src/keychain.rs`: Keychain access through `/usr/bin/security`.
 - `src/lock.rs`: Claude Code's `proper-lockfile` directory locks.

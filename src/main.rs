@@ -18,6 +18,7 @@ Usage:
   ccs switch <name>       make <name> the active account
   ccs <name>              same as switch
   ccs rm <name>           forget <name> (the account stays logged in)
+  ccs current             print the name of the active account
   ccs completions zsh     print the zsh completion script
 
 Extra args after `add <name>` go to `claude auth login`, for example --email.";
@@ -51,6 +52,7 @@ _ccs() {
     'switch:make an account active'
     'rm:forget an account'
     'list:list accounts'
+    'current:print the active account'
     'completions:print a shell completion script'
   )
   if (( CURRENT == 2 )); then
@@ -101,6 +103,7 @@ fn main() -> ExitCode {
         ["add", name, ..] => add(&ctx, name, &args[2..]),
         ["switch", name] => switch(&ctx, name),
         ["rm", name] => remove(&ctx, name),
+        ["current"] => current(&ctx),
         ["completions", "zsh"] => Ok(ZSH_COMPLETION.trim_end().to_string()),
         [name] if !name.starts_with('-') => switch(&ctx, name),
         _ => Err(USAGE.to_string()),
@@ -133,7 +136,19 @@ fn check_name(name: &str) -> Result<(), String> {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok && !["add", "switch", "rm", "list", "ls", "help", "completions"].contains(&name) {
+    if ok
+        && ![
+            "add",
+            "switch",
+            "rm",
+            "list",
+            "ls",
+            "help",
+            "completions",
+            "current",
+        ]
+        .contains(&name)
+    {
         Ok(())
     } else {
         Err(format!(
@@ -189,6 +204,26 @@ fn list(ctx: &Ctx) -> Result<String, String> {
         })
         .collect();
     Ok(lines.join("\n"))
+}
+
+/// Name of the saved account that is active, for a status line. Reads only
+/// files, never the Keychain, so it stays fast and never prompts.
+fn current(ctx: &Ctx) -> Result<String, String> {
+    let active = Profile::default_profile(&ctx.home).account();
+    let active_id = active.as_ref().and_then(claude::identity);
+    accounts(ctx)
+        .into_iter()
+        .find(|(_, p)| {
+            active_id.is_some() && p.account().as_ref().and_then(claude::identity) == active_id
+        })
+        .map(|(name, _)| name)
+        .ok_or_else(|| match active {
+            Some(a) => format!(
+                "the active login ({}) is not saved in ccs",
+                claude::email(&a)
+            ),
+            None => "no account is logged in".into(),
+        })
 }
 
 fn add(ctx: &Ctx, name: &str, login_args: &[String]) -> Result<String, String> {

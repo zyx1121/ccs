@@ -53,6 +53,7 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | 登入並存成 `<name>`。多的參數交給 `claude auth login`，例如 `--email`。 |
 | `ccs <name>` 或 `ccs switch <name>` | 把 `<name>` 設為目前帳號。 |
 | `ccs rm <name>` | 刪掉 `<name>`。正在用的帳號仍保持登入。 |
+| `ccs current` | 印出目前帳號的名字，可放進 status line。 |
 | `ccs completions zsh` | 印出 zsh 補全腳本。 |
 
 第一次切換前，先把目前用的帳號加進來。不然 ccs 會拒絕，因為切換會把那個帳號登出。

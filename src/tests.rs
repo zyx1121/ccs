@@ -463,3 +463,85 @@ fn rename_with_a_failed_write_keeps_the_old_name() {
     assert!(!f.dir.join("ccs/c").exists());
     assert_eq!(f.profile_item("b")["claudeAiOauth"]["refreshToken"], "b-1");
 }
+
+#[test]
+fn rename_refuses_while_a_run_session_lives() {
+    let f = Fixture::new();
+    let b = f.dir.join("ccs/b");
+    // This test process stands in for the live session.
+    std::fs::write(b.join(format!("{RUN_MARKER}{}", std::process::id())), "").unwrap();
+    assert!(
+        rename(&f.ctx(), "b", "c")
+            .unwrap_err()
+            .contains("still runs")
+    );
+    assert!(b.exists());
+    // A marker of an ended session is cleared and does not block.
+    std::fs::remove_file(b.join(format!("{RUN_MARKER}{}", std::process::id()))).unwrap();
+    std::fs::write(b.join(format!("{RUN_MARKER}2147483646")), "").unwrap();
+    rename(&f.ctx(), "b", "c").unwrap();
+    assert!(!f.dir.join(format!("ccs/c/{RUN_MARKER}2147483646")).exists());
+}
+
+#[test]
+fn rename_refuses_a_target_item_in_use() {
+    let f = Fixture::new();
+    let c = Profile::config_dir(&f.dir.join("ccs/c")).service;
+    f.store.write(&c, &credential("stale", 1)).unwrap();
+    assert!(rename(&f.ctx(), "b", "c").unwrap_err().contains("in use"));
+    assert_eq!(f.item(&c)["claudeAiOauth"]["refreshToken"], "stale");
+    assert_eq!(f.profile_item("b")["claudeAiOauth"]["refreshToken"], "b-1");
+}
+
+#[test]
+fn lookups_match_the_exact_spelling() {
+    let f = Fixture::new();
+    // On APFS `B` would open the directory `b`, whose item is another one.
+    assert!(rename(&f.ctx(), "B", "c").is_err());
+    assert!(switch(&f.ctx(), "B").is_err());
+    assert!(f.dir.join("ccs/b").exists());
+}
+
+#[test]
+fn accounts_named_like_new_commands_stay_usable() {
+    let f = Fixture::new();
+    f.save("usage", account("U", "org", "u@x"), &credential("u-1", 1));
+    switch(&f.ctx(), "usage").unwrap();
+    assert_eq!(f.config()["oauthAccount"]["emailAddress"], "u@x");
+    assert!(rename(&f.ctx(), "b", "usage").is_err());
+}
+
+#[test]
+fn usage_does_not_trust_the_default_token_after_a_failed_switch() {
+    let f = Fixture::new();
+    std::fs::write(f.dir.join("home/.claude/.ccs-switching"), "to b\n").unwrap();
+    let rows = live_tokens(&f.ctx());
+    let a = rows.iter().find(|(_, n, _)| n == "a").unwrap();
+    assert!(a.0);
+    assert!(a.2.as_ref().unwrap_err().contains("unfinished switch"));
+}
+
+#[test]
+fn config_dir_sessions_finds_a_session_started_by_hand() {
+    let dir = std::env::temp_dir().join(format!("ccs-ps-{}", std::process::id()));
+    // A non-system binary, since `ps -E` hides the environment of system ones.
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args(["--ignored", "--exact", "tests::sleeper"])
+        .env("CLAUDE_CONFIG_DIR", &dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let found = config_dir_sessions(&dir);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(found, [child.id() as i32]);
+    assert!(config_dir_sessions(&dir.join("other")).is_empty());
+}
+
+#[test]
+#[ignore]
+fn sleeper() {
+    std::thread::sleep(std::time::Duration::from_secs(5));
+}

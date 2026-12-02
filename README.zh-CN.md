@@ -35,7 +35,7 @@ restart running Claude Code sessions to use it
 ## 快速开始
 
 ```sh
-cargo install --git https://github.com/zyx1121/ccs
+brew install zyx1121/tap/ccs
 ccs add loki
 ```
 
@@ -56,15 +56,18 @@ added loki (loki@winlab.tw)
 | `ccs rename <old> <new>` | 给账号改名，token 一起搬过去。 |
 | `ccs run <name> [args]` | 用 `<name>` 启动 `claude`，不动当前账号。多余的参数交给 `claude`。 |
 | `ccs current` | 打印当前账号的名字，可放进 status line。 |
+| `ccs usage` | 显示每个账号 5 小时与 7 天额度用了多少。 |
 | `ccs completions zsh` | 打印 zsh 补全脚本。 |
 
 第一次切换前，先把当前账号加进来。否则 ccs 会拒绝，因为切换会让那个账号登出。
 
 `ccs run` 的 session 用 `~/.ccs/<name>` 这个 profile。ccs 会把 `~/.claude` 的 `CLAUDE.md`、设置、plugins、skills 与 `projects` 链接进去，记忆与历史保持共享。用户层的 MCP server 与它们的登录仍各自分开。
 
+`ccs usage` 读的是 Claude Code `/usage` 背后的端点。它没有公开文档，之后可能会变。ccs 不会为此刷新 token，所以 token 过期的账号会显示 `token expired`，用过一次就好。
+
 某账号的 `ccs run` session 还开着时，不要切换到那个账号。它的 token 两份会各自刷新，其中一份会被登出。
 
-Tab 会补全账号名，并显示 email。开启一次即可：
+Tab 会补全账号名，并显示 email。用 Homebrew 安装会自动设好。用其他方式安装，开启一次即可：
 
 ```sh
 mkdir -p ~/.zfunc && ccs completions zsh > ~/.zfunc/_ccs

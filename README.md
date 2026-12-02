@@ -33,7 +33,7 @@ Use it when you have more than one Claude account on one Mac. You log in to each
 ## Quick start
 
 ```sh
-cargo install --git https://github.com/zyx1121/ccs
+brew install zyx1121/tap/ccs
 ccs add loki
 ```
 
@@ -54,15 +54,18 @@ added loki (loki@winlab.tw)
 | `ccs rename <old> <new>` | Renames an account. Its token moves with it. |
 | `ccs run <name> [args]` | Starts `claude` as `<name>` and leaves the active account alone. Extra args go to `claude`. |
 | `ccs current` | Prints the name of the active account, for a status line. |
+| `ccs usage` | Shows how much of the 5-hour and 7-day limits each account has used. |
 | `ccs completions zsh` | Prints the zsh completion script. |
 
 Add the account you use now before your first switch. Otherwise ccs refuses, because a switch would log that account out.
 
 A `ccs run` session uses the profile in `~/.ccs/<name>`. ccs links your `CLAUDE.md`, settings, plugins, skills and `projects` from `~/.claude` into it, so memory and history stay shared. User MCP servers and their logins stay per profile.
 
+`ccs usage` reads the endpoint behind Claude Code's `/usage`. It is not documented and may change. ccs never refreshes a token for it, so an account whose token expired shows `token expired` until you use it once.
+
 Do not switch to an account while a `ccs run` session of it is open. Both copies of its token then refresh apart, and one logs out.
 
-Tab completes account names and shows their emails. Turn it on once:
+Tab completes account names and shows their emails. Homebrew sets this up. With another install, turn it on once:
 
 ```sh
 mkdir -p ~/.zfunc && ccs completions zsh > ~/.zfunc/_ccs
@@ -94,7 +97,7 @@ Facts for coding agents and LLM tools. The rules for changing the code are in [A
 - **Summary**: CLI that stores several Claude Code logins and switches the active one on macOS.
 - **Type**: cli
 - **Interfaces**: CLI `ccs`
-- **Install**: `cargo install --git https://github.com/zyx1121/ccs`
+- **Install**: `brew install zyx1121/tap/ccs`, or `cargo install --git https://github.com/zyx1121/ccs`
 - **Run**: `ccs <name>`
 - **Verify**: `ccs && claude auth status --json`
 - **Config**: `CCS_HOME`

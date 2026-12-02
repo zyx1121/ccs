@@ -1,6 +1,7 @@
 mod claude;
 mod keychain;
 mod lock;
+mod usage;
 
 use claude::Profile;
 use keychain::{Keychain, Store};
@@ -21,6 +22,7 @@ Usage:
   ccs rename <old> <new>  rename an account
   ccs run <name> [args]   start claude as <name>, leaving the active account alone
   ccs current             print the name of the active account
+  ccs usage               show how much of each plan limit is used
   ccs completions zsh     print the zsh completion script
 
 Extra args after `add <name>` go to `claude auth login`, for example --email.";
@@ -56,6 +58,7 @@ _ccs() {
     'rename:rename an account'
     'list:list accounts'
     'current:print the active account'
+    'usage:show plan usage of each account'
     'run:start claude as an account'
     'completions:print a shell completion script'
   )
@@ -109,6 +112,7 @@ fn main() -> ExitCode {
         ["rm", name] => remove(&ctx, name),
         ["rename", old, new] => rename(&ctx, old, new),
         ["current"] => current(&ctx),
+        ["usage"] => usage_report(&ctx),
         ["run", name, ..] => run(&ctx, name, &args[2..]),
         ["completions", "zsh"] => Ok(ZSH_COMPLETION.trim_end().to_string()),
         [name] if !name.starts_with('-') => switch(&ctx, name),
@@ -149,14 +153,20 @@ const COMMANDS: &[&str] = &[
     "completions",
     "current",
     "run",
+    "usage",
 ];
 
-fn check_name(name: &str) -> Result<(), String> {
-    let ok = !name.is_empty()
+fn valid_chars(name: &str) -> bool {
+    !name.is_empty()
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok && !COMMANDS.contains(&name) {
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A name for a new account. Older versions allowed today's command words,
+/// so lookups of saved accounts check only the characters.
+fn check_name(name: &str) -> Result<(), String> {
+    if valid_chars(name) && !COMMANDS.contains(&name) {
         Ok(())
     } else {
         Err(format!(
@@ -174,7 +184,7 @@ fn accounts(ctx: &Ctx) -> Vec<(String, Profile)> {
         .filter(|e| e.path().is_dir())
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            check_name(&name).ok()?;
+            valid_chars(&name).then_some(())?;
             Some((name, Profile::config_dir(&e.path())))
         })
         .collect();
@@ -182,13 +192,14 @@ fn accounts(ctx: &Ctx) -> Vec<(String, Profile)> {
     out
 }
 
+/// The saved account spelled exactly `name`. APFS ignores case, so a probe
+/// of the path would also match `Name`, whose Keychain item is another one.
 fn find(ctx: &Ctx, name: &str) -> Result<Profile, String> {
-    check_name(name)?;
-    let dir = ctx.ccs_home.join(name);
-    if !dir.is_dir() {
-        return Err(format!("no account {name:?}, add it with `ccs add {name}`"));
-    }
-    Ok(Profile::config_dir(&dir))
+    accounts(ctx)
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, p)| p)
+        .ok_or(format!("no account {name:?}, add it with `ccs add {name}`"))
 }
 
 fn list(ctx: &Ctx) -> Result<String, String> {
@@ -266,10 +277,154 @@ fn run_command(ctx: &Ctx, name: &str, args: &[String]) -> Result<Command, String
     Ok(cmd)
 }
 
+// A file in a profile that marks a `ccs run` session by its process id.
+const RUN_MARKER: &str = ".ccs-run-";
+
 fn run(ctx: &Ctx, name: &str, args: &[String]) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
-    let err = run_command(ctx, name, args)?.exec();
+    let mut cmd = {
+        // Under the config lock, so a rename sees either no session or this one.
+        let _lock = Lock::acquire(
+            &lock_path(&Profile::default_profile(&ctx.home), ".json.lock"),
+            CONFIG_STALE,
+            LOCK_TIMEOUT,
+        )?;
+        let cmd = run_command(ctx, name, args)?;
+        if let Some(dir) = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "CLAUDE_CONFIG_DIR")
+            .and_then(|(_, v)| v)
+        {
+            // exec keeps the process id, so the marker names the session.
+            let marker = Path::new(dir).join(format!("{RUN_MARKER}{}", std::process::id()));
+            std::fs::write(&marker, "").map_err(|e| format!("write {}: {e}", marker.display()))?;
+        }
+        cmd
+    };
+    let err = cmd.exec();
     Err(format!("run claude: {err}"))
+}
+
+/// Process ids of this user's processes started with `CLAUDE_CONFIG_DIR` set
+/// to exactly `profile_home`: sessions started by hand or before ccs wrote
+/// markers. `ps -E` shows the environment of non-system binaries such as claude.
+fn config_dir_sessions(profile_home: &Path) -> Vec<i32> {
+    let want = format!("CLAUDE_CONFIG_DIR={}", profile_home.display());
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-E", "-ww", "-o", "pid=,command=", "-U"])
+        .arg(keychain::user())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let me = std::process::id() as i32;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| l.split_whitespace().any(|w| w == want))
+        .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+        .filter(|&pid| pid != me)
+        .collect()
+}
+
+/// Process ids of `ccs run` sessions that still run in a profile. Markers of
+/// ended sessions are removed.
+fn live_sessions(profile_home: &Path) -> Vec<i32> {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(profile_home)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name
+            .strip_prefix(RUN_MARKER)
+            .and_then(|p| p.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let alive = pid > 0
+            && (unsafe { kill(pid, 0) } == 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(1));
+        if alive {
+            out.push(pid);
+        } else {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    out
+}
+
+/// Whether the account is active, its name, and its access token.
+type LiveToken = (bool, String, Result<String, String>);
+
+/// The stored credential that holds each account's live token: the default
+/// item for the active account, the profile item for the others.
+fn live_tokens(ctx: &Ctx) -> Vec<LiveToken> {
+    let default = Profile::default_profile(&ctx.home);
+    // After a switch that could not roll back, the default token may belong
+    // to another account than ~/.claude.json names.
+    let unsure = default.home.join(".ccs-switching").exists();
+    let active = default.account();
+    let active_id = active.as_ref().and_then(claude::identity);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let mut out = Vec::new();
+    for (name, profile) in accounts(ctx) {
+        let is_active = active_id.is_some()
+            && profile.account().as_ref().and_then(claude::identity) == active_id;
+        let service = if is_active {
+            claude::DEFAULT_SERVICE
+        } else {
+            &profile.service
+        };
+        let token = if is_active && unsure {
+            Err(format!("unfinished switch, run `ccs {name}` to repair"))
+        } else {
+            match ctx.patient.read(service) {
+                Ok(Some(c)) => usage::access_token(&c, now).map_err(str::to_string),
+                Ok(None) => Err("no token".into()),
+                Err(e) => Err(e),
+            }
+        };
+        out.push((is_active, name, token));
+    }
+    out
+}
+
+/// Plan usage of every account, asked in parallel. It never refreshes a
+/// token: a refresh rotates it, and the session that holds it logs out.
+fn usage_report(ctx: &Ctx) -> Result<String, String> {
+    let rows = live_tokens(ctx);
+    if rows.is_empty() {
+        return Ok("no accounts yet, add one with `ccs add <name>`".into());
+    }
+    let width = rows.iter().map(|(_, n, _)| n.len()).max().unwrap_or(0);
+    let handles: Vec<_> = rows
+        .into_iter()
+        .map(|(active, name, token)| {
+            std::thread::spawn(move || {
+                let cells = match token.and_then(|t| usage::fetch(&t)) {
+                    Ok(u) => format!(
+                        "5h {:<24}  7d {}",
+                        usage::show(&u.five_hour),
+                        usage::show(&u.seven_day)
+                    ),
+                    Err(e) => e,
+                };
+                let mark = if active { '*' } else { ' ' };
+                format!("{mark} {name:width$}  {cells}")
+            })
+        })
+        .collect();
+    let lines: Vec<String> = handles
+        .into_iter()
+        .map(|h| h.join().unwrap_or_else(|_| "?".into()))
+        .collect();
+    Ok(lines.join("\n"))
 }
 
 /// Name of the saved account that is active, for a status line. Reads only
@@ -322,6 +477,33 @@ fn add(ctx: &Ctx, name: &str, login_args: &[String]) -> Result<String, String> {
     Ok(format!("added {name} ({})", claude::email(&account)))
 }
 
+fn lock_path(p: &Profile, suffix: &str) -> PathBuf {
+    let mut s = p.home.clone().into_os_string();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+/// Claude Code's locks on the default profile, in the order its token refresh
+/// takes them: new lock, legacy lock, config lock. Every ccs command that
+/// changes tokens or profiles holds them, so ccs commands never interleave.
+fn default_locks(default: &Profile) -> Result<[Lock; 3], String> {
+    std::fs::create_dir_all(&default.home)
+        .map_err(|e| format!("create {}: {e}", default.home.display()))?;
+    Ok([
+        Lock::acquire(
+            &default.home.join(".oauth_refresh.lock"),
+            CREDENTIAL_STALE,
+            LOCK_TIMEOUT,
+        )?,
+        Lock::acquire(&lock_path(default, ".lock"), CREDENTIAL_STALE, LOCK_TIMEOUT)?,
+        Lock::acquire(
+            &lock_path(default, ".json.lock"),
+            CONFIG_STALE,
+            LOCK_TIMEOUT,
+        )?,
+    ])
+}
+
 fn switch(ctx: &Ctx, name: &str) -> Result<String, String> {
     let target = find(ctx, name)?;
     let account = target
@@ -333,29 +515,7 @@ fn switch(ctx: &Ctx, name: &str) -> Result<String, String> {
     // happen now, before we hold locks that Claude Code waits on.
     ctx.patient.read(&default.service)?;
 
-    // Same order as Claude Code's token refresh: new lock, legacy lock, config lock.
-    let lock_path = |p: &Profile, suffix: &str| {
-        let mut s = p.home.clone().into_os_string();
-        s.push(suffix);
-        PathBuf::from(s)
-    };
-    let _locks = [
-        Lock::acquire(
-            &default.home.join(".oauth_refresh.lock"),
-            CREDENTIAL_STALE,
-            LOCK_TIMEOUT,
-        )?,
-        Lock::acquire(
-            &lock_path(&default, ".lock"),
-            CREDENTIAL_STALE,
-            LOCK_TIMEOUT,
-        )?,
-        Lock::acquire(
-            &lock_path(&default, ".json.lock"),
-            CONFIG_STALE,
-            LOCK_TIMEOUT,
-        )?,
-    ];
+    let _locks = default_locks(&default)?;
 
     // Read the active state only under the locks, so a concurrent switch or
     // refresh cannot pair one account's identity with another's token.
@@ -475,16 +635,39 @@ fn switch(ctx: &Ctx, name: &str) -> Result<String, String> {
 
 /// The Keychain item is named after the profile path, so it moves with the
 /// directory. The new item is written first and the old one deleted last, so a
-/// failure in between leaves the old name working.
+/// failure in between leaves the old name working. A session still running
+/// in the old path would write its next token to the old item, so rename
+/// refuses while one runs.
 fn rename(ctx: &Ctx, old: &str, new: &str) -> Result<String, String> {
-    let from = find(ctx, old)?;
     check_name(new)?;
+    // Let a Keychain unlock dialog happen before we hold locks.
+    ctx.patient.read(&find(ctx, old)?.service)?;
+    let _locks = default_locks(&Profile::default_profile(&ctx.home))?;
+
+    let from = find(ctx, old)?;
     let dir = ctx.ccs_home.join(new);
     if std::fs::symlink_metadata(&dir).is_ok() {
         return Err(format!("{new:?} already exists"));
     }
+    if let Some(pid) = live_sessions(&from.home)
+        .first()
+        .or(config_dir_sessions(&from.home).first())
+    {
+        return Err(format!(
+            "a `ccs run {old}` session (pid {pid}) still runs, close it first"
+        ));
+    }
     let to = Profile::config_dir(&dir);
-    let credential = ctx.patient.read(&from.service)?;
+    // The item name holds only 32 bits of the path hash.
+    let taken = to.service == from.service
+        || accounts(ctx).iter().any(|(_, p)| p.service == to.service)
+        || ctx.store.read(&to.service)?.is_some();
+    if taken {
+        return Err(format!(
+            "the Keychain item for {new:?} is in use, pick another name"
+        ));
+    }
+    let credential = ctx.store.read(&from.service)?;
     if let Some(c) = &credential {
         ctx.store.write(&to.service, c)?;
     }
@@ -494,17 +677,27 @@ fn rename(ctx: &Ctx, old: &str, new: &str) -> Result<String, String> {
         }
         return Err(format!("rename {}: {e}", from.home.display()));
     }
-    ctx.patient.delete(&from.service)?;
+    // The rename is done. A leftover old item holds a copy, never the only one.
+    if let Err(e) = ctx.store.delete(&from.service) {
+        return Ok(format!(
+            "renamed {old} to {new}\nnote: could not delete the old Keychain item {}: {e}",
+            from.service
+        ));
+    }
     Ok(format!("renamed {old} to {new}"))
 }
 
 fn remove(ctx: &Ctx, name: &str) -> Result<String, String> {
+    ctx.patient.read(&find(ctx, name)?.service)?;
+    // Under the same locks as rename, so a rename never moves a token into a
+    // name whose pending delete would then remove it.
+    let _locks = default_locks(&Profile::default_profile(&ctx.home))?;
     let profile = find(ctx, name)?;
     // Delete the directory first: a directory without a token would still
     // list as an account, a leftover Keychain item is invisible.
     std::fs::remove_dir_all(&profile.home)
         .map_err(|e| format!("remove {}: {e}", profile.home.display()))?;
-    ctx.patient.delete(&profile.service)?;
+    ctx.store.delete(&profile.service)?;
     Ok(format!("removed {name}"))
 }
 

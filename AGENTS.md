@@ -2,9 +2,10 @@
 
 ## Layout
 
-- `src/main.rs`: commands (`list`, `add`, `switch`, `rm`, `rename`, `current`, `run`, `completions`).
+- `src/main.rs`: commands (`list`, `add`, `switch`, `rm`, `rename`, `current`, `run`, `usage`, `completions`).
 - `src/claude.rs`: where Claude Code keeps an account (Keychain service name, `.claude.json`).
 - `src/keychain.rs`: Keychain access through `/usr/bin/security`.
+- `src/usage.rs`: plan usage from `/api/oauth/usage`, through `/usr/bin/curl` with the token on stdin.
 - `src/lock.rs`: Claude Code's `proper-lockfile` directory locks.
 
 ## Rules
@@ -16,6 +17,7 @@
 - Never run `claude auth logout` for an account. It can revoke the refresh token that ccs saved.
 - `~/.claude/.ccs-switching` marks a switch that could not roll back. While it exists, never save the default token back to a profile; keep it in the `ccs-recovery` item first.
 - `run` of the active account starts plain `claude`. A second copy of one token in a profile item rotates apart and logs the other out.
+- Never refresh a token outside Claude Code. A refresh rotates it, and the session holding the old one logs out.
 - Every switch path needs a test in `src/tests.rs` against `MemStore`, including failed writes.
 
 ## Verify

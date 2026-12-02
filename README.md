@@ -51,10 +51,15 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | Logs in and saves the account as `<name>`. Extra args go to `claude auth login`, for example `--email`. |
 | `ccs <name>` or `ccs switch <name>` | Makes `<name>` the active account. |
 | `ccs rm <name>` | Forgets `<name>`. The account stays logged in where it is active. |
+| `ccs run <name> [args]` | Starts `claude` as `<name>` and leaves the active account alone. Extra args go to `claude`. |
 | `ccs current` | Prints the name of the active account, for a status line. |
 | `ccs completions zsh` | Prints the zsh completion script. |
 
 Add the account you use now before your first switch. Otherwise ccs refuses, because a switch would log that account out.
+
+A `ccs run` session uses the profile in `~/.ccs/<name>`. ccs links your `CLAUDE.md`, settings, plugins, skills and `projects` from `~/.claude` into it, so memory and history stay shared. User MCP servers and their logins stay per profile.
+
+Do not switch to an account while a `ccs run` session of it is open. Both copies of its token then refresh apart, and one logs out.
 
 Tab completes account names and shows their emails. Turn it on once:
 

@@ -377,3 +377,52 @@ fn current_names_the_active_account() {
     f.set_config(json!({}));
     assert!(current(&f.ctx()).is_err());
 }
+
+fn env_of(cmd: &Command, key: &str) -> Option<Option<std::ffi::OsString>> {
+    cmd.get_envs()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.map(Into::into))
+}
+
+#[test]
+fn run_uses_the_profile_and_links_shared_files() {
+    let f = Fixture::new();
+    let home = f.dir.join("home/.claude");
+    std::fs::write(home.join("CLAUDE.md"), "shared").unwrap();
+    std::fs::create_dir_all(home.join("projects/p")).unwrap();
+    std::fs::write(home.join("projects/p/keep"), "x").unwrap();
+    let profile = f.dir.join("ccs/b");
+    std::fs::write(profile.join("settings.json"), "own").unwrap();
+
+    let cmd = run_command(&f.ctx(), "b", &["-p".into(), "hi".into()]).unwrap();
+    assert_eq!(
+        env_of(&cmd, "CLAUDE_CONFIG_DIR"),
+        Some(Some(profile.clone().into()))
+    );
+    assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-p", "hi"]);
+    assert_eq!(
+        std::fs::read_to_string(profile.join("CLAUDE.md")).unwrap(),
+        "shared"
+    );
+    // The profile's own file wins, and a missing source is not linked.
+    assert_eq!(
+        std::fs::read_to_string(profile.join("settings.json")).unwrap(),
+        "own"
+    );
+    assert!(std::fs::symlink_metadata(profile.join("skills")).is_err());
+    // A second run keeps the links.
+    run_command(&f.ctx(), "b", &[]).unwrap();
+
+    // Removing the profile removes the links, not what they point to.
+    remove(&f.ctx(), "b").unwrap();
+    assert!(home.join("projects/p/keep").exists());
+    assert!(home.join("CLAUDE.md").exists());
+}
+
+#[test]
+fn run_of_the_active_account_uses_the_default_profile() {
+    let f = Fixture::new();
+    let cmd = run_command(&f.ctx(), "a", &[]).unwrap();
+    assert_eq!(env_of(&cmd, "CLAUDE_CONFIG_DIR"), Some(None));
+    assert!(std::fs::symlink_metadata(f.dir.join("ccs/a/projects")).is_err());
+}

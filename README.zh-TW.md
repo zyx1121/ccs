@@ -53,10 +53,15 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | 登入並存成 `<name>`。多的參數交給 `claude auth login`，例如 `--email`。 |
 | `ccs <name>` 或 `ccs switch <name>` | 把 `<name>` 設為目前帳號。 |
 | `ccs rm <name>` | 刪掉 `<name>`。正在用的帳號仍保持登入。 |
+| `ccs run <name> [args]` | 用 `<name>` 啟動 `claude`，不動目前帳號。多的參數交給 `claude`。 |
 | `ccs current` | 印出目前帳號的名字，可放進 status line。 |
 | `ccs completions zsh` | 印出 zsh 補全腳本。 |
 
 第一次切換前，先把目前用的帳號加進來。不然 ccs 會拒絕，因為切換會把那個帳號登出。
+
+`ccs run` 的 session 用 `~/.ccs/<name>` 這個 profile。ccs 會把 `~/.claude` 的 `CLAUDE.md`、設定、plugins、skills 與 `projects` 連進去，記憶與歷史保持共用。使用者層的 MCP server 與它們的登入仍各自分開。
+
+某帳號的 `ccs run` session 還開著時，不要切換到那個帳號。它的 token 兩份會各自更新，其中一份會被登出。
 
 Tab 會補全帳號名，並顯示 email。開啟一次即可：
 

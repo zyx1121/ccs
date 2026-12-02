@@ -5,7 +5,7 @@ mod lock;
 use claude::Profile;
 use keychain::{Keychain, Store};
 use lock::Lock;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ Usage:
   ccs switch <name>       make <name> the active account
   ccs <name>              same as switch
   ccs rm <name>           forget <name> (the account stays logged in)
+  ccs run <name> [args]   start claude as <name>, leaving the active account alone
   ccs current             print the name of the active account
   ccs completions zsh     print the zsh completion script
 
@@ -53,6 +54,7 @@ _ccs() {
     'rm:forget an account'
     'list:list accounts'
     'current:print the active account'
+    'run:start claude as an account'
     'completions:print a shell completion script'
   )
   if (( CURRENT == 2 )); then
@@ -60,7 +62,7 @@ _ccs() {
     _describe -t commands command commands
   elif (( CURRENT == 3 )); then
     case $words[2] in
-      switch|rm) _ccs_accounts ;;
+      switch|rm|run) _ccs_accounts ;;
       completions) compadd zsh ;;
     esac
   fi
@@ -104,6 +106,7 @@ fn main() -> ExitCode {
         ["switch", name] => switch(&ctx, name),
         ["rm", name] => remove(&ctx, name),
         ["current"] => current(&ctx),
+        ["run", name, ..] => run(&ctx, name, &args[2..]),
         ["completions", "zsh"] => Ok(ZSH_COMPLETION.trim_end().to_string()),
         [name] if !name.starts_with('-') => switch(&ctx, name),
         _ => Err(USAGE.to_string()),
@@ -204,6 +207,64 @@ fn list(ctx: &Ctx) -> Result<String, String> {
         })
         .collect();
     Ok(lines.join("\n"))
+}
+
+// Files and folders of ~/.claude that `run` links into a profile, so a session
+// there has the same instructions, settings, plugins, memory and history.
+const SHARED: &[&str] = &[
+    "CLAUDE.md",
+    "settings.json",
+    "settings.local.json",
+    "agents",
+    "commands",
+    "hooks",
+    "plugins",
+    "rules",
+    "skills",
+    "projects",
+];
+
+/// Link what the profile lacks from the default config home. Existing files
+/// in the profile win, so a profile can keep its own settings.
+fn link_shared(default_home: &Path, profile_home: &Path) -> Result<(), String> {
+    for item in SHARED {
+        let from = default_home.join(item);
+        let to = profile_home.join(item);
+        if from.exists() && std::fs::symlink_metadata(&to).is_err() {
+            std::os::unix::fs::symlink(&from, &to)
+                .map_err(|e| format!("link {}: {e}", to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The command that starts Claude Code as `name`. The active account runs in
+/// the default profile: a second copy of its token in the profile item would
+/// rotate apart from the first, and the first refresh logs the other out.
+fn run_command(ctx: &Ctx, name: &str, args: &[String]) -> Result<Command, String> {
+    let target = find(ctx, name)?;
+    let account = target
+        .account()
+        .ok_or(format!("{name:?} is not logged in, run `ccs add {name}`"))?;
+    let default = Profile::default_profile(&ctx.home);
+    let mut cmd = Command::new("claude");
+    cmd.args(args).env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+    let active_id = default.account();
+    if active_id.as_ref().and_then(claude::identity).is_some()
+        && active_id.as_ref().and_then(claude::identity) == claude::identity(&account)
+    {
+        cmd.env_remove("CLAUDE_CONFIG_DIR");
+    } else {
+        link_shared(&default.home, &target.home)?;
+        cmd.env("CLAUDE_CONFIG_DIR", &target.home);
+    }
+    Ok(cmd)
+}
+
+fn run(ctx: &Ctx, name: &str, args: &[String]) -> Result<String, String> {
+    use std::os::unix::process::CommandExt;
+    let err = run_command(ctx, name, args)?.exec();
+    Err(format!("run claude: {err}"))
 }
 
 /// Name of the saved account that is active, for a status line. Reads only

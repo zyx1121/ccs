@@ -18,6 +18,7 @@ Usage:
   ccs switch <name>       make <name> the active account
   ccs <name>              same as switch
   ccs rm <name>           forget <name> (the account stays logged in)
+  ccs completions zsh     print the zsh completion script
 
 Extra args after `add <name>` go to `claude auth login`, for example --email.";
 
@@ -27,6 +28,44 @@ const CONFIG_STALE: Duration = Duration::from_secs(10);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(9);
 // Keychain item that keeps a token of unknown owner during a repair.
 const RECOVERY_SERVICE: &str = "ccs-recovery";
+
+// Account names come from `ccs list`, so they show with their emails.
+const ZSH_COMPLETION: &str = r#"#compdef ccs
+
+_ccs_accounts() {
+  local -a accounts
+  local line
+  local -a fields
+  for line in ${(f)"$(ccs list 2>/dev/null)"}; do
+    [[ $line == [*\ ]\ * ]] || continue
+    fields=(${=line:2})
+    accounts+=("$fields[1]:${fields[2,-1]}")
+  done
+  _describe -t accounts account accounts
+}
+
+_ccs() {
+  local -a commands
+  commands=(
+    'add:log in and save an account'
+    'switch:make an account active'
+    'rm:forget an account'
+    'list:list accounts'
+    'completions:print a shell completion script'
+  )
+  if (( CURRENT == 2 )); then
+    _ccs_accounts
+    _describe -t commands command commands
+  elif (( CURRENT == 3 )); then
+    case $words[2] in
+      switch|rm) _ccs_accounts ;;
+      completions) compadd zsh ;;
+    esac
+  fi
+}
+
+_ccs "$@"
+"#;
 
 /// Everything a command touches, so tests can point it at a temp dir and an
 /// in-memory store.
@@ -62,6 +101,7 @@ fn main() -> ExitCode {
         ["add", name, ..] => add(&ctx, name, &args[2..]),
         ["switch", name] => switch(&ctx, name),
         ["rm", name] => remove(&ctx, name),
+        ["completions", "zsh"] => Ok(ZSH_COMPLETION.trim_end().to_string()),
         [name] if !name.starts_with('-') => switch(&ctx, name),
         _ => Err(USAGE.to_string()),
     };
@@ -93,7 +133,7 @@ fn check_name(name: &str) -> Result<(), String> {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok && !["add", "switch", "rm", "list", "ls", "help"].contains(&name) {
+    if ok && !["add", "switch", "rm", "list", "ls", "help", "completions"].contains(&name) {
         Ok(())
     } else {
         Err(format!(

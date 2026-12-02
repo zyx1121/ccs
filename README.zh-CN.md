@@ -53,8 +53,16 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | 登录并保存为 `<name>`。多余的参数交给 `claude auth login`，例如 `--email`。 |
 | `ccs <name>` 或 `ccs switch <name>` | 把 `<name>` 设为当前账号。 |
 | `ccs rm <name>` | 删除 `<name>`。正在用的账号仍保持登录。 |
+| `ccs completions zsh` | 打印 zsh 补全脚本。 |
 
 第一次切换前，先把当前账号加进来。否则 ccs 会拒绝，因为切换会让那个账号登出。
+
+Tab 会补全账号名，并显示 email。开启一次即可：
+
+```sh
+mkdir -p ~/.zfunc && ccs completions zsh > ~/.zfunc/_ccs
+# 在 ~/.zshrc 的 compinit 之前：fpath+=~/.zfunc
+```
 
 ## 配置
 

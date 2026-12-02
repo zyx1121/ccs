@@ -51,8 +51,16 @@ added loki (loki@winlab.tw)
 | `ccs add <name> [args]` | Logs in and saves the account as `<name>`. Extra args go to `claude auth login`, for example `--email`. |
 | `ccs <name>` or `ccs switch <name>` | Makes `<name>` the active account. |
 | `ccs rm <name>` | Forgets `<name>`. The account stays logged in where it is active. |
+| `ccs completions zsh` | Prints the zsh completion script. |
 
 Add the account you use now before your first switch. Otherwise ccs refuses, because a switch would log that account out.
+
+Tab completes account names and shows their emails. Turn it on once:
+
+```sh
+mkdir -p ~/.zfunc && ccs completions zsh > ~/.zfunc/_ccs
+# in ~/.zshrc, before compinit: fpath+=~/.zfunc
+```
 
 ## Configuration
 

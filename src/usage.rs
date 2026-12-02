@@ -29,11 +29,21 @@ pub fn access_token(credential: &str, now_ms: i64) -> Result<String, &'static st
     if expires <= now_ms {
         return Err("token expired");
     }
-    oauth
+    let token = oauth
         .get("accessToken")
         .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or("no token")
+        .ok_or("no token")?;
+    // The token goes into a curl config line. Allow only token characters,
+    // so a quote or newline cannot add a curl option.
+    let ok = !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b));
+    if ok {
+        Ok(token.to_string())
+    } else {
+        Err("bad token")
+    }
 }
 
 /// Ask the endpoint. The token goes to curl on stdin, never in argv.
@@ -186,5 +196,7 @@ mod tests {
         assert_eq!(access_token(c, 50).unwrap(), "t");
         assert_eq!(access_token(c, 100), Err("token expired"));
         assert_eq!(access_token("{}", 0), Err("no token"));
+        let evil = r#"{"claudeAiOauth":{"accessToken":"t\"\nverbose","expiresAt":100}}"#;
+        assert_eq!(access_token(evil, 50), Err("bad token"));
     }
 }

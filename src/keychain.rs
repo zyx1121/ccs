@@ -26,6 +26,25 @@ pub const LONG: Duration = Duration::from_secs(120);
 
 const SECURITY: &str = "/usr/bin/security";
 const NOT_FOUND: i32 = 44;
+// `security` exits with the low byte of the OSStatus. -25308 is
+// errSecInteractionNotAllowed: the login Keychain is locked for this session
+// and cannot ask for its password, as over ssh. It prints nothing.
+const INTERACTION_NOT_ALLOWED: i32 = 36;
+
+pub const LOCKED: &str = "the login Keychain is locked in this session (over ssh, for example); \
+     unlock it with `security unlock-keychain`, or run ccs in a local terminal";
+
+/// Error for a failed `security` call. It names the cause when stderr is empty.
+fn failure(command: &str, out: &Output) -> String {
+    match (out.code, out.stderr.trim()) {
+        (Some(INTERACTION_NOT_ALLOWED), _) => LOCKED.to_string(),
+        (code, "") => format!(
+            "security {command} failed with exit code {}",
+            code.map_or("none".into(), |c| c.to_string())
+        ),
+        (_, err) => format!("security {command} failed: {err}"),
+    }
+}
 // `security -i` reads stdin with a 4096-byte line buffer; Claude Code uses 4032.
 const STDIN_LINE_LIMIT: usize = 4096 - 64;
 
@@ -118,10 +137,7 @@ impl Store for Keychain {
         match out.code {
             Some(0) => Ok(Some(out.stdout.trim_end().to_string())),
             Some(NOT_FOUND) => Ok(None),
-            _ => Err(format!(
-                "security find-generic-password failed: {}",
-                out.stderr.trim()
-            )),
+            _ => Err(failure("find-generic-password", &out)),
         }
     }
 
@@ -147,9 +163,15 @@ impl Store for Keychain {
             run(&args, None, self.timeout)?
         };
         // `security -i` exits 0 even when a command fails, so read the value back.
-        if out.code != Some(0) || self.read(service)?.as_deref() != Some(value) {
+        if out.code != Some(0) {
+            return Err(failure(
+                &format!("add-generic-password for {service}"),
+                &out,
+            ));
+        }
+        if self.read(service)?.as_deref() != Some(value) {
             return Err(format!(
-                "security add-generic-password failed for {service}: {}",
+                "security add-generic-password did not store {service}: {}",
                 out.stderr.trim()
             ));
         }
@@ -164,10 +186,34 @@ impl Store for Keychain {
         )?;
         match out.code {
             Some(0) | Some(NOT_FOUND) => Ok(()),
-            _ => Err(format!(
-                "security delete-generic-password failed: {}",
-                out.stderr.trim()
-            )),
+            _ => Err(failure("delete-generic-password", &out)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn out(code: i32, stderr: &str) -> Output {
+        Output {
+            code: Some(code),
+            stdout: String::new(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[test]
+    fn a_locked_keychain_says_how_to_unlock() {
+        assert_eq!(failure("find-generic-password", &out(36, "")), LOCKED);
+    }
+
+    #[test]
+    fn an_empty_stderr_shows_the_exit_code() {
+        assert_eq!(
+            failure("find-generic-password", &out(51, "  ")),
+            "security find-generic-password failed with exit code 51"
+        );
+        assert_eq!(failure("x", &out(1, "boom\n")), "security x failed: boom");
     }
 }

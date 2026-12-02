@@ -520,3 +520,28 @@ fn usage_does_not_trust_the_default_token_after_a_failed_switch() {
     assert!(a.0);
     assert!(a.2.as_ref().unwrap_err().contains("unfinished switch"));
 }
+
+#[test]
+fn config_dir_sessions_finds_a_session_started_by_hand() {
+    let dir = std::env::temp_dir().join(format!("ccs-ps-{}", std::process::id()));
+    // A non-system binary, since `ps -E` hides the environment of system ones.
+    let exe = std::env::current_exe().unwrap();
+    let mut child = Command::new(&exe)
+        .args(["--ignored", "--exact", "tests::sleeper"])
+        .env("CLAUDE_CONFIG_DIR", &dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let found = config_dir_sessions(&dir);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(found, [child.id() as i32]);
+    assert!(config_dir_sessions(&dir.join("other")).is_empty());
+}
+
+#[test]
+#[ignore]
+fn sleeper() {
+    std::thread::sleep(std::time::Duration::from_secs(5));
+}

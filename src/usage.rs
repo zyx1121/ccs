@@ -49,7 +49,10 @@ pub fn access_token(credential: &str, now_ms: i64) -> Result<String, &'static st
 /// Ask the endpoint. The token goes to curl on stdin, never in argv.
 pub fn fetch(token: &str) -> Result<Usage, String> {
     let mut child = Command::new("/usr/bin/curl")
+        // -q must come first: it keeps ~/.curlrc, which may turn on tracing,
+        // from touching a request that carries a token.
         .args([
+            "-q",
             "-sS",
             "--fail-with-body",
             "--max-time",

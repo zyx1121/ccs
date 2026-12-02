@@ -305,6 +305,27 @@ fn run(ctx: &Ctx, name: &str, args: &[String]) -> Result<String, String> {
     Err(format!("run claude: {err}"))
 }
 
+/// Process ids of this user's processes started with `CLAUDE_CONFIG_DIR` set
+/// to exactly `profile_home`: sessions started by hand or before ccs wrote
+/// markers. `ps -E` shows the environment of non-system binaries such as claude.
+fn config_dir_sessions(profile_home: &Path) -> Vec<i32> {
+    let want = format!("CLAUDE_CONFIG_DIR={}", profile_home.display());
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-E", "-ww", "-o", "pid=,command=", "-U"])
+        .arg(keychain::user())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let me = std::process::id() as i32;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| l.split_whitespace().any(|w| w == want))
+        .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+        .filter(|&pid| pid != me)
+        .collect()
+}
+
 /// Process ids of `ccs run` sessions that still run in a profile. Markers of
 /// ended sessions are removed.
 fn live_sessions(profile_home: &Path) -> Vec<i32> {
@@ -466,6 +487,8 @@ fn lock_path(p: &Profile, suffix: &str) -> PathBuf {
 /// takes them: new lock, legacy lock, config lock. Every ccs command that
 /// changes tokens or profiles holds them, so ccs commands never interleave.
 fn default_locks(default: &Profile) -> Result<[Lock; 3], String> {
+    std::fs::create_dir_all(&default.home)
+        .map_err(|e| format!("create {}: {e}", default.home.display()))?;
     Ok([
         Lock::acquire(
             &default.home.join(".oauth_refresh.lock"),
@@ -626,7 +649,10 @@ fn rename(ctx: &Ctx, old: &str, new: &str) -> Result<String, String> {
     if std::fs::symlink_metadata(&dir).is_ok() {
         return Err(format!("{new:?} already exists"));
     }
-    if let Some(pid) = live_sessions(&from.home).first() {
+    if let Some(pid) = live_sessions(&from.home)
+        .first()
+        .or(config_dir_sessions(&from.home).first())
+    {
         return Err(format!(
             "a `ccs run {old}` session (pid {pid}) still runs, close it first"
         ));
@@ -662,12 +688,16 @@ fn rename(ctx: &Ctx, old: &str, new: &str) -> Result<String, String> {
 }
 
 fn remove(ctx: &Ctx, name: &str) -> Result<String, String> {
+    ctx.patient.read(&find(ctx, name)?.service)?;
+    // Under the same locks as rename, so a rename never moves a token into a
+    // name whose pending delete would then remove it.
+    let _locks = default_locks(&Profile::default_profile(&ctx.home))?;
     let profile = find(ctx, name)?;
     // Delete the directory first: a directory without a token would still
     // list as an account, a leftover Keychain item is invisible.
     std::fs::remove_dir_all(&profile.home)
         .map_err(|e| format!("remove {}: {e}", profile.home.display()))?;
-    ctx.patient.delete(&profile.service)?;
+    ctx.store.delete(&profile.service)?;
     Ok(format!("removed {name}"))
 }
 

@@ -33,7 +33,7 @@ Use it when you have more than one Claude account on one Mac. You log in to each
 ## Quick start
 
 ```sh
-cargo install --git https://github.com/zyx1121/ccs
+brew install zyx1121/tap/ccs
 ccs add loki
 ```
 
@@ -65,7 +65,7 @@ A `ccs run` session uses the profile in `~/.ccs/<name>`. ccs links your `CLAUDE.
 
 Do not switch to an account while a `ccs run` session of it is open. Both copies of its token then refresh apart, and one logs out.
 
-Tab completes account names and shows their emails. Turn it on once:
+Tab completes account names and shows their emails. Homebrew sets this up. With another install, turn it on once:
 
 ```sh
 mkdir -p ~/.zfunc && ccs completions zsh > ~/.zfunc/_ccs
@@ -97,7 +97,7 @@ Facts for coding agents and LLM tools. The rules for changing the code are in [A
 - **Summary**: CLI that stores several Claude Code logins and switches the active one on macOS.
 - **Type**: cli
 - **Interfaces**: CLI `ccs`
-- **Install**: `cargo install --git https://github.com/zyx1121/ccs`
+- **Install**: `brew install zyx1121/tap/ccs`, or `cargo install --git https://github.com/zyx1121/ccs`
 - **Run**: `ccs <name>`
 - **Verify**: `ccs && claude auth status --json`
 - **Config**: `CCS_HOME`

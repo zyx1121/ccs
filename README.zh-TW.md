@@ -35,7 +35,7 @@ restart running Claude Code sessions to use it
 ## 快速開始
 
 ```sh
-cargo install --git https://github.com/zyx1121/ccs
+brew install zyx1121/tap/ccs
 ccs add loki
 ```
 
@@ -67,7 +67,7 @@ added loki (loki@winlab.tw)
 
 某帳號的 `ccs run` session 還開著時，不要切換到那個帳號。它的 token 兩份會各自更新，其中一份會被登出。
 
-Tab 會補全帳號名，並顯示 email。開啟一次即可：
+Tab 會補全帳號名，並顯示 email。用 Homebrew 裝會自動設好。用其他方式裝，開啟一次即可：
 
 ```sh
 mkdir -p ~/.zfunc && ccs completions zsh > ~/.zfunc/_ccs
